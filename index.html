@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Word Cloud｜詞頻文字雲</title>
+
+  <!-- d3 & d3-cloud -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <script src="https://unpkg.com/d3-cloud@1.2.5/build/d3.layout.cloud.js"></script>
+
+  <style>
+    body{font-family:system-ui, sans-serif; margin:0; padding:1rem;}
+    #cloudWrap{width:100%; height:68vh; border:1px dashed #ccc; position:relative;}
+    #cloudWrap svg{width:100%; height:100%;}
+    textarea{width:100%; height:18vh; margin-top:0.8rem; white-space:pre;}
+    button{margin-top:0.5rem; padding:0.45rem 1rem; margin-right:0.4rem;}
+
+    /* stats table */
+    #statsWrap{margin-top:0.75rem; overflow-x:auto;}
+    #statsWrap table{border-collapse:collapse; width:max-content;}
+    #statsWrap th,#statsWrap td{border:1px solid #ccc; padding:4px 10px; text-align:left;}
+    #statsWrap th{background:#f0f0f0;}
+  </style>
+</head>
+<body>
+
+  <h2>
+    多語詞頻文字雲 / multilingual word cloud
+    <span style="font-size:0.8em;">（ 每行一詞 · one word per line ）</span>
+  </h2>
+
+  <div id="cloudWrap"></div>
+
+  <!-- 這段說明放在兩個白框（雲圖與輸入框）之間 -->
+  <p style="margin:0.6rem 0 0.2rem 0;">
+    請於下方輸入：每行輸入一個詞，重複行數代表頻率 &nbsp;|&nbsp;
+    enter one word per line in next place; duplicate lines = frequency
+  </p>
+
+  <textarea
+    id="input"
+    placeholder="每行輸入一個詞，重複行數代表頻率 | Enter your words below: type one word per line; repeat a word on multiple lines to increase its frequency.">
+  </textarea><br>
+
+  <button id="downloadSVG">下載 SVG / download svg</button>
+  <button id="downloadJPG">下載 JPG / download jpg</button>
+
+  <!-- stats table -->
+  <div id="statsWrap"></div>
+
+  <script>
+    const cloudWrap = document.getElementById('cloudWrap');
+    const textarea  = document.getElementById('input');
+    const dlSVGBtn  = document.getElementById('downloadSVG');
+    const dlJPGBtn  = document.getElementById('downloadJPG');
+    const statsWrap = document.getElementById('statsWrap');
+
+    /* ---------- hue generator ---------- */
+    const hueMap = new Map(); let hueIdx = 0;
+    const nextHue = () => (hueIdx++ * 137.508) % 360;
+
+    /* ---------- color mapping ---------- */
+    function colorFor(word, count, min, max){
+      let hue = hueMap.get(word);
+      if(hue===undefined){ hue = nextHue(); hueMap.set(word,hue); }
+      const light = (max===min) ? 25 : 50 - (count - min) * 49 / (max - min); // 1–50 %
+      return `hsl(${hue},70%,${light}%)`;
+    }
+
+    /* ---------- draw cloud & stats ---------- */
+    function renderCloud(){
+      const freq = {};
+      textarea.value.split(/\r?\n/)
+        .map(l=>l.trim()).filter(Boolean)
+        .forEach(w=>{
+          const k=/^[A-Za-z]+$/.test(w)?w.toLowerCase():w;
+          freq[k]=(freq[k]||0)+1;
+        });
+
+      const list = Object.entries(freq).sort((a,b)=>b[1]-a[1]);
+
+      /* stats table */
+      statsWrap.innerHTML = list.length
+        ? `<table>
+             <thead><tr><th>詞<br>word</th><th>次數<br>count</th></tr></thead>
+             <tbody>${list.map(([t,c])=>`<tr><td>${t}</td><td>${c}</td></tr>`).join('')}</tbody>
+           </table>`
+        : '';
+
+      if(!list.length){ cloudWrap.innerHTML=''; return; }
+
+      const max=list[0][1], min=list[list.length-1][1];
+      const w=cloudWrap.clientWidth, h=cloudWrap.clientHeight;
+
+      const words=list.map(([text,count])=>({
+        text,
+        size:10+count/max*50,
+        fill:colorFor(text,count,min,max)
+      }));
+
+      cloudWrap.innerHTML='';
+      d3.layout.cloud()
+        .size([w,h])
+        .words(words)
+        .padding(2)
+        .rotate(()=>0)
+        .font('Noto Sans, system-ui')
+        .fontSize(d=>d.size)
+        .random(()=>0.5)
+        .on('end',draw)
+        .start();
+
+      function draw(data){
+        const svg=d3.select('#cloudWrap').append('svg')
+          .attr('xmlns','http://www.w3.org/2000/svg')
+          .attr('width',w).attr('height',h)
+          .attr('viewBox',`0 0 ${w} ${h}`);
+
+        const g=svg.append('g').attr('transform',`translate(${w/2},${h/2})`);
+        g.selectAll('text').data(data).enter().append('text')
+          .attr('text-anchor','middle')
+          .attr('font-size',d=>d.size)
+          .attr('font-family','Noto Sans, system-ui')
+          .attr('fill',d=>d.fill)
+          .attr('transform',d=>`translate(${d.x},${d.y})`)
+          .text(d=>d.text);
+      }
+    }
+
+    textarea.addEventListener('input',renderCloud);
+    window.addEventListener('resize',renderCloud);
+    renderCloud();
+
+    /* ---------- download helpers ---------- */
+    function triggerDownload(blob,name){
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');
+      a.href=url; a.download=name;
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    /* svg */
+    dlSVGBtn.addEventListener('click',()=>{
+      const svg=cloudWrap.querySelector('svg');
+      if(!svg){ alert('請先輸入文字！\nplease input text first!'); return; }
+      triggerDownload(
+        new Blob([svg.outerHTML],{type:'image/svg+xml;charset=utf-8'}),
+        'wordcloud.svg'
+      );
+    });
+
+    /* jpg */
+    dlJPGBtn.addEventListener('click',()=>{
+      const svg=cloudWrap.querySelector('svg');
+      if(!svg){ alert('請先輸入文字！\nplease input text first!'); return; }
+
+      const w=parseInt(svg.getAttribute('width'));
+      const h=parseInt(svg.getAttribute('height'));
+      const svgURL='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg.outerHTML);
+
+      const canvas=document.createElement('canvas');
+      canvas.width=w; canvas.height=h;
+      const ctx=canvas.getContext('2d');
+
+      const img=new Image();
+      img.onload=()=>{
+        ctx.fillStyle='#ffffff';
+        ctx.fillRect(0,0,w,h);
+        ctx.drawImage(img,0,0);
+        canvas.toBlob(b=>triggerDownload(b,'wordcloud.jpg'),'image/jpeg',0.92);
+      };
+      img.src=svgURL;
+    });
+  </script>
+</body>
+</html>
